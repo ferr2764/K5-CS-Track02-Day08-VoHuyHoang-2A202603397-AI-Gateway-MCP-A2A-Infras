@@ -55,7 +55,9 @@ def open_task_store(db_path: str) -> tuple[TaskStore, object]:
     # TODO C1: engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}")
     #          return DatabaseTaskStore(engine=engine, create_table=True), engine
     #  (cần gói a2a-sdk[sqlite] — đã có trong requirements.txt của assignments)
-    raise NotImplementedError("TODO C1: open_task_store")
+    engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}")
+    store = DatabaseTaskStore(engine=engine, create_table=True)
+    return store, engine
 
 
 class PendingApprovals:
@@ -64,19 +66,44 @@ class PendingApprovals:
     def __init__(self, db_path: str) -> None:
         # check_same_thread=False: agent chạy trong event loop, có thể khác thread tạo connection
         self._db = sqlite3.connect(db_path, check_same_thread=False)
-        # TODO C2.1: tạo bảng pending_approvals(task_id TEXT PRIMARY KEY, order_id TEXT, amount INTEGER)
+        self._db.execute("""
+            CREATE TABLE IF NOT EXISTS pending_approvals (
+                task_id TEXT PRIMARY KEY,
+                order_id TEXT NOT NULL,
+                amount INTEGER NOT NULL
+            )
+        """)
+        self._db.commit()
 
     def add(self, task_id: str, order_id: str, amount: int) -> None:
         # TODO C2.2 (nhớ commit)
-        raise NotImplementedError("TODO C2.2: PendingApprovals.add")
+        self._db.execute(
+            """
+            INSERT INTO pending_approvals (task_id, order_id, amount)
+            VALUES (?, ?, ?)
+            """,
+            (task_id, order_id, amount),
+        )
+        self._db.commit()
 
     def get(self, task_id: str) -> tuple[str, int] | None:
         # TODO C2.3: (order_id, amount) hoặc None
-        raise NotImplementedError("TODO C2.3: PendingApprovals.get")
+        return self._db.execute(
+            """
+            SELECT order_id, amount
+            FROM pending_approvals
+            WHERE task_id = ?
+            """,
+            (task_id,),
+        ).fetchone()
 
     def remove(self, task_id: str) -> None:
         # TODO C2.4 (nhớ commit)
-        raise NotImplementedError("TODO C2.4: PendingApprovals.remove")
+        self._db.execute(
+            "DELETE FROM pending_approvals WHERE task_id = ?",
+            (task_id,),
+        )
+        self._db.commit()
 
 
 class DurableRefundExecutor(AgentExecutor):
@@ -87,7 +114,7 @@ class DurableRefundExecutor(AgentExecutor):
     async def _issue_refund(self, updater: TaskUpdater, task_id: str, order_id: str, amount: int) -> None:
         # TODO C3: key phải TẤT ĐỊNH cho task này, dạng f"{task_id}:issue_refund"
         #          (nếu bước này chạy lại sau sự cố, API thanh toán nhận ra và không hoàn lần hai)
-        key = None
+        key = f"{task_id}:issue_refund"
         if key is None:
             raise NotImplementedError("TODO C3: idempotency key")
         result = self.payments.refund(order_id, amount, idempotency_key=key)
